@@ -79,12 +79,30 @@ fig, ax = plt.subplots(figsize=(7, 4))
 for t in [3600, 3600*2, 3600*4, 3600*8, 3600*12, 3600*15, 3600*20]:
     Sw, xf, _, _ = ana1.piston_displacement(x, t)
     ax.plot(x / L, Sw, label=f"t={t}s  xf/L={xf/L:.2f}")
-ax.set_xlabel('x / L'); ax.set_ylabel(r'S_w')
+ax.set_xlabel('x / L')
+ax.set_ylabel(r'S_w')
 ax.set_title('Caso 1 — Deslocamento Pistão')
-ax.legend(); ax.grid(alpha=0.3); plt.tight_layout(); plt.show()
+ax.legend()
+ax.grid(alpha=0.3)
+plt.tight_layout(); plt.show()
 
 # Plot Analítica Buckley-Leverett
 
 ana2 = Analytical(dimension=1, coordinates='linear', ci=p0, cc=[['neumann', 'dirichlet'], [qw, p0]], grid=[400], system_units='SI')
 ana2.model_parameters(eta=None, k=k, phi=phi, mu=mu_o, ct=1e-9, lengths=[L, 0.01, 0.01], area=A, time_list=[60, 180, 360], final_time=360, nt=360)
 ana2.biphase_parameters(swi=swi, sor=sor, sw_inj=1 - sor, krw0=1.0, kro0=1.0, nw=2.0, no=2.0, mu_w=mu_w, mu_o=mu_o, u_T=u_T)
+
+
+x = ana2.L_list
+ana2.buckley_leverett(x=x, t=3)
+fig, ax = plt.subplots(figsize=(7, 4))
+for t in [3600, 3600*2, 3600*4, 3600*8, 3600*12, 3600*15, 3600*20]:
+    Sw, xf, _ = ana2.buckley_leverett(x, t)
+    ax.plot(x / L, Sw, label=f"t={t}s  xf/L={xf/L:.2f}")
+ax.set_xlabel('x / L'); ax.set_ylabel(r'S_w')
+ax.set_title('Caso 2 — Buckley-Leverett')
+ax.legend()
+ax.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
