@@ -47,3 +47,44 @@ p2_implicita_validacao.postprocess(title='Solução Numérica 2D',times_to_plot=
 ####################################
 ######### Solucao Numerica #########
 ####################################
+
+############################################## Teste analíticas
+
+import numpy as np
+import matplotlib.pyplot as plt
+from EDH import Analytical, Numerical
+
+
+phi = 0.20
+k  = 1e-13 # m²
+mu_w = 1e-3 # Pa.s
+mu_o = 5e-3 # Pa.s
+swi  = 0.20
+sor  = 0.20
+L = 700 # m (comprimento 1D)
+A = 0.01 * 0.01 # m² (1 cm × 1 cm)
+qw = 1e-7 # m³/s
+u_T = qw / A # m/s
+p0 = 1e5 # Pa (pressão de referência)
+
+
+# Plot Analítica Pistão
+ana1 = Analytical(dimension=1, coordinates='linear', ci=p0, cc=[['neumann', 'dirichlet'], [qw, p0]], grid=[200], system_units='SI')
+
+ana1.model_parameters(eta=None, k=k, phi=phi, mu=mu_o, ct=1e-9, lengths=[L, 0.01, 0.01], area=A, time_list=[10, 60, 120], final_time=120, nt=120)
+ana1.biphase_parameters(swi=swi, sor=sor, sw_inj=1 - sor, krw0=1.0, kro0=1.0, nw=1.0, no=1.0, mu_w=mu_w, mu_o=mu_o, u_T=u_T)
+
+x = ana1.L_list
+fig, ax = plt.subplots(figsize=(7, 4))
+for t in [3600, 3600*2, 3600*4, 3600*8, 3600*12, 3600*15, 3600*20]:
+    Sw, xf, _, _ = ana1.piston_displacement(x, t)
+    ax.plot(x / L, Sw, label=f"t={t}s  xf/L={xf/L:.2f}")
+ax.set_xlabel('x / L'); ax.set_ylabel(r'S_w')
+ax.set_title('Caso 1 — Deslocamento Pistão')
+ax.legend(); ax.grid(alpha=0.3); plt.tight_layout(); plt.show()
+
+# Plot Analítica Buckley-Leverett
+
+ana2 = Analytical(dimension=1, coordinates='linear', ci=p0, cc=[['neumann', 'dirichlet'], [qw, p0]], grid=[400], system_units='SI')
+ana2.model_parameters(eta=None, k=k, phi=phi, mu=mu_o, ct=1e-9, lengths=[L, 0.01, 0.01], area=A, time_list=[60, 180, 360], final_time=360, nt=360)
+ana2.biphase_parameters(swi=swi, sor=sor, sw_inj=1 - sor, krw0=1.0, kro0=1.0, nw=2.0, no=2.0, mu_w=mu_w, mu_o=mu_o, u_T=u_T)
