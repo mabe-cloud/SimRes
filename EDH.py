@@ -280,7 +280,7 @@ class Analytical:
         except (RuntimeError, ZeroDivisionError) as e:
 
             print(f"[find_Swf] Newton falhou ({e}); usando bisseção.")
-            Swf, _ = solver.bissecao(f=self.g_BL, a=a, b=b, tol=1e-10, max_iter=200)
+            Swf, _ = solver.bisseccao(f=self.g_BL, a=a, b=b, tol=1e-10, max_iter=200)
 
         return float(Swf)
 
@@ -316,7 +316,7 @@ class Analytical:
                     if not (Swf - 1e-8 <= S_sol <= self.sw_inj + 1e-8):
                         raise RuntimeError(f"Erro Newton-Raphson")
                 except (RuntimeError, ZeroDivisionError):
-                    S_sol, _ = solver.bissecao(f=self._h_BL, a=Swf, b=self.sw_inj, tol=1e-10, max_iter=200)
+                    S_sol, _ = solver.bisseccao(f=self._h_BL, a=Swf, b=self.sw_inj, tol=1e-10, max_iter=200)
                 Sw[i] = float(S_sol)
             else:
                 Sw[i] = self.swi
