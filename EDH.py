@@ -173,7 +173,155 @@ class Analytical:
         except:
             plot_p_curves(self.R_list, self.pressures, self.time_list, title, xlim, times_to_plot,units)
             plot_p(self.R_list, self.pressures, self.time_list, title, xlim, times_to_plot, pos_to_plot, units)
+    
+    
+    # MÉTODOS BIFÁSICOS ANALÍTICOS (Pistão e Buckley-Leverett)
 
+    def biphase_parameters(self, swi, sor, sw_inj=None, krw0=1.0, kro0=1.0,
+                        nw=2.0, no=2.0, mu_w=1e-3, mu_o=1e-3,
+                        u_T=None, q_T=None, area=None):
+        """
+        Define os parâmetros para as soluções analíticas bifásicas.
+
+        swi, sor : float
+            Saturações irredutível de água e residual de óleo.
+        sw_inj : float, optional
+            Saturação de água injetada. Default: 1 - sor.
+        krw0, kro0 : float
+            Permeabilidades relativas máximas (endpoints).
+        nw, no : float
+            Expoentes de Corey.
+        mu_w, mu_o : float
+            Viscosidades da água e do óleo [Pa.s].
+        u_T : float, optional
+            Velocidade total (q_T / A) [m/s].
+        q_T : float, optional
+            Vazão total [m³/s]. Requer 'area'.
+        area : float, optional
+            Área transversal [m²].
+        """
+        self.swi = float(swi)
+        self.sor = float(sor)
+        self.sw_inj = float(sw_inj) if sw_inj is not None else 1.0 - sor
+        self.krw0 = float(krw0)
+        self.kro0 = float(kro0)
+        self.nw = float(nw)
+        self.no = float(no)
+        self.mu_w = float(mu_w)
+        self.mu_o = float(mu_o)
+        self.M = self.mu_w / self.mu_o
+
+        if u_T is not None:
+            self.u_T = float(u_T)
+        elif q_T is not None and area is not None:
+            self.u_T = float(q_T) / float(area)
+        else:
+            raise ValueError("Forneça u_T ou q_T e area.")
+
+
+    def Sw_corey(self, Sw):
+        return np.clip((Sw - self.swi) / (1.0 - self.sor - self.swi), 0.0, 1.0)
+
+    def krw_corey(self, Sw):
+        return self.krw0 * self.Sw_corey(Sw) ** self.nw
+
+    def kro_corey(self, Sw):
+        return self.kro0 * (1.0 - self.Sw_corey(Sw)) ** self.no
+
+    def Fw_corey(self, Sw):
+        krw = self.krw_corey(Sw)
+        kro = self.kro_corey(Sw)
+        denominador = krw + self.M * kro
+        return np.where(denominador > 1e-30, krw / denominador, 1.0)
+
+    def dFw_dSw_corey(self, Sw, h=1e-7):
+        return (self.Fw_corey(Sw + h) - self.Fw_corey(Sw - h)) / (2.0 * h)
+
+
+    def piston_displacement(self, x, t):
+
+        Sw_min = self.swi
+        Sw_max = 1 - self.sor
+
+        x = np.asarray(x, dtype=float)
+        x_f= self.u_T * t /(self.phi * (Sw_max - Sw_min))
+
+        # Permeabilidades
+        krw = np.where(x < x_f, 1, 0) # em x < x_frente o Sw maximo
+        kro = np.where(x < x_f, 0, 1)
+
+        # Degrau de saturacoes
+        Sw = np.where(x < x_f, Sw_max, Sw_min)
+        
+        return Sw, x_f, krw, kro
+
+
+    def g_BL(self, Sw):
+        dFw = self.dFw_dSw_corey(Sw)
+        sec = (self.Fw_corey(Sw) - self.Fw_corey(self.swi)) / (Sw - self.swi)
+        return dFw - sec
+
+    def dg_BL(self, Sw, h=1e-6):
+        return (self.g_BL(Sw + h) - self.g_BL(Sw - h)) / (2.0 * h)
+
+    def find_Swf(self, tol=1e-6, max_iter=100):
+        solver = Solve(max_iter=max_iter)
+
+        a = self.swi + 1e-4
+        b = 1.0 - self.sor - 1e-4
+
+        try:
+            x0 = a + 0.4 * (b - a)  
+            Swf, _ = solver.Newton_Raphson(xo=x0, f=self.g_BL, df=self.dg_BL, tol=tol, max_iter=max_iter)
+            if not (a <= Swf <= b):
+                raise RuntimeError(
+                    f"Newton saiu do intervalo físico: Swf = {Swf:.4f}")
+            
+        except (RuntimeError, ZeroDivisionError) as e:
+
+            print(f"[find_Swf] Newton falhou ({e}); usando bisseção.")
+            Swf, _ = solver.bissecao(f=self.g_BL, a=a, b=b, tol=1e-10, max_iter=200)
+
+        return float(Swf)
+
+    def _h_BL(self, S):
+        return self.dFw_dSw_corey(S) - self.x_phi_ut_t
+
+    def _dh_BL(self, S, hs=1e-6):
+        return (self._h_BL(S + hs) - self._h_BL(S - hs)) / (2.0 * hs)
+
+    def buckley_leverett(self, x, t, tol=1e-6, max_iter=100):
+        solver = Solve(max_iter=max_iter)
+        x = np.asarray(x, dtype=float)
+
+        Swf = self.find_Swf()
+        dFw_front = self.dFw_dSw_corey(Swf)
+        xf = self.u_T * t / self.phi * dFw_front
+
+        dFw_inj = self.dFw_dSw_corey(self.sw_inj)
+        x_inj = self.u_T * t / self.phi * dFw_inj
+
+        Sw = np.zeros_like(x)
+
+        for i, xi in enumerate(x):
+            if xi < x_inj:
+                Sw[i] = self.sw_inj
+
+            elif xi < xf:
+                self.x_phi_ut_t = self.phi * xi / (self.u_T * t)
+                chute = Swf + (self.sw_inj - Swf) * (xi - x_inj) / max(xf - x_inj, 1e-30)
+
+                try:
+                    S_sol, _ = solver.Newton_Raphson(xo=chute, f=self._h_BL, df=self._dh_BL, tol=tol, max_iter=max_iter)
+                    if not (Swf - 1e-8 <= S_sol <= self.sw_inj + 1e-8):
+                        raise RuntimeError(f"Erro Newton-Raphson")
+                except (RuntimeError, ZeroDivisionError):
+                    S_sol, _ = solver.bissecao(f=self._h_BL, a=Swf, b=self.sw_inj, tol=1e-10, max_iter=200)
+                Sw[i] = float(S_sol)
+            else:
+                Sw[i] = self.swi
+
+        return Sw, xf, Swf
 
 def p_linear_1D_finito(x, t, pe, pw, L, k, phi, mu, ct, N=100):
     eta = k / (phi * mu * ct)
