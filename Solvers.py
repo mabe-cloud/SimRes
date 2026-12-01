@@ -121,3 +121,53 @@ class Solve:
             E_pest.append(Epest)
 
         return x, v_iter, estimativa, E_pest
+
+    def Newton_Raphson(self, xo, f, df, tol=None, max_iter=None):
+        if tol is None:
+            self.Scarvorought1966()
+            tol = self.tol
+        if max_iter is None:
+            max_iter = self.max_iter
+
+        Epest = 100.0
+        x_old = float(xo)
+        erro, roots = [], []
+        for _ in range(max_iter):
+            fx, dfx = f(x_old), df(x_old)
+            if abs(dfx) < 1e-30:
+                raise ZeroDivisionError(f"x = {x_old}")
+            x_new = x_old - fx / dfx
+            Epest = abs((x_new - x_old) / x_new) * 100 if x_new != 0 else abs(x_new - x_old) * 100
+            erro.append(Epest)
+            roots.append(x_new)
+            
+            if Epest < tol:
+                return x_new, erro
+            x_old = x_new
+        raise RuntimeError(f"Newton não convergiu em {max_iter} iterações")
+
+    def bisseccao(self, f, a, b, tol=1e-10, max_iter=200):
+        fa = f(a)
+        fb = f(b)
+
+        if fa * fb > 0:
+            raise ValueError(
+                f"Bisseção: f(a)={fa:.3e} e f(b)={fb:.3e} têm o mesmo sinal")
+
+        erros = []
+        for i in range(max_iter):
+            c  = 0.5 * (a + b)
+            fc = f(c)
+
+            Epest = abs(b - a) / max(abs(c), 1e-30) * 100.0
+            erros.append(Epest)
+
+            if abs(b - a) < tol or abs(fc) < tol:
+                return c, erros
+
+            if fa * fc < 0:
+                b, fb = c, fc
+            else:
+                a, fa = c, fc
+
+        raise RuntimeError(f"Bisseção não convergiu em {max_iter} iterações")
