@@ -78,13 +78,54 @@ class Analytical:
         time_list : tempos a serem modelados
             Define os tempos em que será feita a modelagem.
         """
-        if eta is None: self.eta = k / (phi * mu * ct)
+        if self.system_units == 'BR':
+            if k is not None and phi is not None and mu is not None and ct is not None:
+                k = k * 9.86923e-16  # m2
+                if isinstance(self.mu, list):
+                    mu = [mu[0] * 1e-3, mu[1] * 1e-3]
+                else:
+                    mu = mu * 1e-3  # Pa.s
+                if isinstance(ct, list):
+                    ct = [ct[0] * (98066.52) ** -1, ct[1] * (98066.52) ** -1]
+                else:
+                    ct = ct * (98066.52) ** -1  # Pa.s
+
+                self.ci = self.ci * 98066.52  # Pa
+                final_time = final_time * 3600  # s
+                i = 0
+                for cc, value in zip(*self.cc):
+                    if 'dirichlet' == cc.lower():
+                        self.cc[1][i] = value * 98066.52
+                    elif 'neumann' == cc.lower():
+                        self.cc[1][i] = value / 86400  # m3/s
+                    i += 1
+                if pocos is not None:
+                    for well in pocos:
+                        if well['tipo'] == 'produtor':
+                            well['pw'] = well['pw'] * 98066.52  # Pa
+                        elif well['tipo'] == 'injetor':
+                            well['qw'] = well['qw'] / 86400  # m3/s
+
+        if eta is None and k is float:
+            self.eta = k / (phi * mu * ct)
         else: self.eta = eta
-        self.k, self.phi, self.mu, self.ct = k, phi, mu, ct
+        self.k, self.phi = k, phi
+        if isinstance(mu, list):
+            self.mu_o = mu[0]
+            self.mu_w = mu[1]
+        else:
+            self.mu = mu
+
+        if isinstance(ct, list):
+            self.c_o = ct[0]
+            self.c_w = ct[1]
+        else:
+            self.ct = ct
         self.time_list = time_list
         self.rw = rw
         self.p0 = self.ci
         self.final_time, self.nt, self.pocos, self.S = final_time, nt, pocos, S # todo talvez n precise de nt...
+        self.lengths = lengths
         if self.dimension == 1:
             pos = 0
             for cc_type, value in zip(*self.cc):
@@ -424,8 +465,21 @@ class Numerical:
 
         self.coordinates = self.coordinates.lower()
 
-    def model_parameters(self, eta: float, k: float | list, phi: float, mu: float, ct: float, lengths: list, area: float,
-                         final_time: float, nt: int, rw=None, pocos : list[dict] = None):
+    def biphase_parameters(self, sw0, swi, sor, krw0, kro0, nw, no, pistao=False):
+        """
+        Define os parâmetros de entrada do modelo bifásico.
+        """
+        self.Sw0 = sw0
+        self.Swi = swi
+        self.Sor = sor
+        self.krw_max = krw0
+        self.kro_max = kro0
+        self.nw = nw
+        self.no = no
+
+
+        def model_parameters(self, eta: float, k: float | list, phi: float, mu: float | list, ct: float, lengths: list, area: float,
+                         final_time: float, nt: int, rw=None, pocos : list[dict] = None, time_interesse : list = None):
         """
         Define os parâmetros de entrada do modelo.
 
@@ -463,8 +517,14 @@ class Numerical:
         if self.system_units == 'BR':
             if k is not None and  phi is not None and mu is not None and ct is not None:
                 k = k*9.86923e-16 # m2
-                mu = mu*1e-3 # Pa.s
-                ct = ct*(98066.52)**-1 # Pa-1
+                if isinstance(self.mu, list):
+                    mu = [mu[0]*1e-3,mu[1]*1e-3]
+                else:
+                    mu = mu*1e-3 # Pa.s
+                if isinstance(ct, list):
+                    ct = [ct[0] * (98066.52)**-1 , ct[1] * (98066.52)**-1]
+                else:
+                    ct = ct * (98066.52)**-1  # Pa.s
                 self.ci = self.ci*98066.52# Pa
                 final_time = final_time*3600 # s
                 i = 0
@@ -485,8 +545,20 @@ class Numerical:
             self.eta = k / (phi * mu * ct)
         else:
             self.eta = eta
-        self.k, self.phi, self.mu, self.ct = k, phi, mu, ct
+        self.k, self.phi= k, phi
+        if isinstance(mu, list):
+            self.mu_o = mu[0]
+            self.mu_w = mu[1]
+        else:
+            self.mu = mu
+
+        if isinstance(ct, list):
+            self.c_o = ct[0]
+            self.c_w = ct[1]
+        else:
+            self.ct = ct
         self.final_time = final_time
+        self.time_interesse = time_interesse
         self.p0 = self.ci
         self.nt = nt
         self.dt = self.final_time/self.nt
@@ -497,6 +569,8 @@ class Numerical:
                 if well['tipo'] == 'produtor':
                     well['q_list'] = []
                     well['prod_acul'] = []
+                    well['prod_acul_o'] = []
+                    well['prod_acul_w'] = []
                 elif well['tipo'] == 'injetor':
                     well['p_list'] = []
                     well['inj_acul'] = []
@@ -563,7 +637,8 @@ class Numerical:
 
             self.Gamma = -self.mu / (self.k * self.area)
         if self.dimension == 2:
-            self.beta = 1/(self.phi * self.mu * self.ct)
+            if 'bifasico' != self.method.lower():
+                self.beta = 1/(self.phi * self.mu * self.ct)
             if self.theta != 1:
                 raise ValueError(f'O valor de theta {self.theta} não pode ser usado!\nEscolha 1!')
 
@@ -596,7 +671,7 @@ class Numerical:
 
             if self.coordinates == 'linear':
                 if len(self.grid) == 2:
-                    if 'mdf' == self.method.lower() or 'mvf' == self.method.lower():
+                    if 'mdf' == self.method.lower() or 'mvf' == self.method.lower() or 'bifasico' == self.method.lower():
                         self.h = self.lengths[2]
                         self.Lx = self.lengths[0]
                         self.Ly = self.lengths[1]
@@ -608,7 +683,7 @@ class Numerical:
                         self.ry = self.dt / self.dy ** 2
                         self.L_list = [np.linspace(self.dx / 2, self.Lx - self.dx / 2, self.nx),np.linspace(self.dy / 2, self.Ly - self.dy / 2, self.ny)]
                     else:
-                        raise ValueError('O método deve ser "mdf" (método das diferenças finitas) ou "mvf" (método dos volumes finitos)!')
+                        raise ValueError('O método deve ser "mdf" (método das diferenças finitas) ou "mvf" (método dos volumes finitos) ou bifásico (MVF)!')
         self.time_list = np.linspace(0, self.final_time, self.nt + 1)
 
     def run(self):
@@ -619,15 +694,21 @@ class Numerical:
                 if self.theta != 0:
                     self.implicita_1D()
             if self.dimension == 2:
-                if self.theta == 0:
-                    pass
-                elif self.theta == 1:
-                    if 'mdf' == self.method.lower():
-                        self.implicita_2D()
-                    elif 'mvf' == self.method.lower():
-                        self.implicita_2D_MVF()
+                if 'bifasico' != self.method.lower():
+                    if self.theta != 1:
+                        if 'mdf' == self.method.lower():
+                            self.implicita_2D()
+                        else:
+                            raise NotImplementedError('Esquema implicito não suportado para MVF!')
+                    elif self.theta == 1:
+                        if 'mdf' == self.method.lower():
+                            self.implicita_2D()
+                        elif 'mvf' == self.method.lower():
+                            self.implicita_2D_MVF()
+                    else:
+                        raise NotImplementedError('Está somente implementado ou testado a discretização usando o esquema totalmente implícito!')
                 else:
-                    raise NotImplementedError('Está somente implementado ou testado a discretização usando o esquema totalmente implícito!')
+                    self.bifasico_2D_MVF()
         if self.system_units == 'BR':
             self.pressures = [P/98066.52 for P in self.pressures] # kgf/cm2
             self.time_list = self.time_list / 3600 # horas
@@ -1412,6 +1493,177 @@ class Numerical:
         self.Vx = Vx_grid
         self.Vy = Vy_grid
 
+    def posprocesspocos(self, P_matriz_old,well_valid_index):
+        if self.pocos is not None:
+            for well in self.pocos:
+                if well['tipo'] == 'produtor':
+                    if well['indice'] in well_valid_index:
+                        j = well['indice']
+                    else:
+                        raise IndexError('O poço deve estar posicionado em um bloco da região central da malha!')
+                elif well['tipo'] == 'injetor':
+                    if well['indice'] in well_valid_index:
+                        j = well['indice']
+                    else:
+                        raise IndexError('O poço deve estar posicionado em um bloco da região central da malha!')
+                else:
+                    raise ValueError('Poço deve ser produtor ou injetor! Verifique a definição do poço.')
+                k_row = j // self.nx + 1
+                k_col = j % self.nx + 1
+                i = k_row - 1
+                col = k_col - 1
+                lamb = self.k[k_row, k_col] * self.lambda_T[i, col]
+                lamb_o = self.k[k_row, k_col] * self.lambda_o[i, col]
+                lamb_w = self.k[k_row, k_col] * self.lambda_w[i, col]
+                req = 0.140365 * np.sqrt(self.dx ** 2 + self.dy ** 2)
+                WI = 2 * np.pi * self.h / (np.log(req / well['rw']))
+                if well['tipo'] == 'produtor':
+                    well['q_list'].append(lamb * WI * (well['pw'] - P_matriz_old[well['indice']])) # PRODUCAO TOTAL SAINDO
+                    well['q_list_o'].append(lamb_o * WI * (well['pw'] - P_matriz_old[well['indice']]))
+                    well['q_list_w'].append(lamb_w * WI * (well['pw'] - P_matriz_old[well['indice']]))
+
+                elif well['tipo'] == 'injetor':
+                    well['p_list'].append(well['qw'] / (lamb * WI) + P_matriz_old[well['indice']])
+
+    def bifasico_2D_MVF(self):
+        P_grid = []
+        P_matriz_old = np.ones(self.nx * self.ny)*self.p0
+        P_grid.append(P_matriz_old.reshape((self.ny, self.nx)))
+        b_matriz_pressao = np.zeros(self.nx * self.ny)
+        well_valid_index = []
+
+        Sw_matriz_old = np.ones(self.nx * self.ny)*self.Sw0
+        So_matriz_old = 1 - Sw_matriz_old
+        Sw_grid = []
+        So_grid = []
+        Sw_grid.append(Sw_matriz_old.reshape((self.ny, self.nx)))
+        So_grid.append(So_matriz_old.reshape((self.ny, self.nx)))
+        self.calc_mobilidades(Sw_matriz_old)
+
+        Vx_grid = []
+        Vy_grid = []
+
+        for i in range(1, self.ny - 1):
+            for j in range(
+                    i * self.nx + 1,
+                    (i + 1) * self.nx - 1
+            ):
+                well_valid_index.append(j)
+        if self.pocos is not None:
+            for well in self.pocos:
+                if well['tipo'] == 'produtor':
+                    well['q_list'] = []
+                    well['q_list_o'] = []
+                    well['q_list_w'] = []
+                elif well['tipo'] == 'injetor':
+                    well['p_list'] = []
+
+        #self.posprocesspocos(P_matriz_old,well_valid_index)
+        final_time = float(self.final_time)
+        dt_max = float(self.dt)
+        simu_time = 0
+        time_grid = [simu_time]
+        dt_grid = []
+
+        tol = 1e-10*max(1.0, abs(final_time))
+
+        if self.time_interesse is None:
+            tempos_interesse = np.array([])
+
+        else:
+            tempos_interesse = np.asarray(self.time_interesse)
+            # certificando que o tempo de interesse nao inclui o tempo inicial ou esta alem do tempo final da simulacao...
+            tempos_interesse = tempos_interesse[
+                (tempos_interesse > tol)
+                & (tempos_interesse < final_time - tol)]
+
+        times_to_output = np.append(tempos_interesse,final_time)
+        step = 0
+        from tqdm import tqdm
+        bar = tqdm(total=final_time,desc='Progresso')
+
+        while simu_time < final_time - tol:
+            Sw_matriz_temp = Sw_matriz_old.copy()
+
+            # Saturacao inicial
+            self.calc_mobilidades(Sw_matriz_temp)
+
+            # Pressao
+            A_matriz_pressao = np.zeros((self.nx * self.ny, self.nx * self.ny))
+            A_matriz_pressao, b_matriz_pressao = self.p_matriz_coeff(A_matriz_pressao, b_matriz_pressao,
+                                                 P_matriz_old, well_valid_index)
+            x0 = P_matriz_old  # chute inicial
+            P_matriz_new, _, _, _ = Solve(n=8).Gauss_Seidel(A=A_matriz_pressao, B=b_matriz_pressao, x0=x0)
+
+            Vx, Vy = self.velocity_map(P_matriz_new)
+            if self.pistao is False:
+                dt_cfl = self.cfl(Sw_matriz_temp,Vx,Vy)
+            else: dt_cfl = dt_max
+            dt_pocos = self.cfl_poco(Sw_matriz_temp,P_matriz_new)
+
+            if step < len(times_to_output) and times_to_output[step] <= simu_time + tol:
+                step += 1
+
+            if step < len(times_to_output):
+                target = times_to_output[step]
+
+            else:
+                target = final_time
+
+            restante = final_time - simu_time
+
+            dt_ate_alvo = target - simu_time
+
+            actual_dt = min(dt_cfl, dt_max, dt_pocos, dt_ate_alvo,restante)
+
+            self.dt = actual_dt
+
+            # Novas saturacoes
+            Sw_matriz_new, So_matriz_new = self.calc_saturacoes(P_matriz_new, Sw_matriz_temp, well_valid_index)
+
+            # Nova mobilidade
+            self.calc_mobilidades(Sw_matriz_new)
+
+            # pos-processo pocos
+            self.posprocesspocos(P_matriz_new,well_valid_index)
+
+            # Atualizacao das variaveis
+            P_matriz_old = P_matriz_new.copy()
+
+            Sw_matriz_old = Sw_matriz_new.copy()
+
+            # Armazenando resultados...
+            P_grid.append(P_matriz_new.reshape((self.ny, self.nx)))
+            Sw_grid.append(Sw_matriz_new.reshape((self.ny, self.nx)))
+            So_grid.append(So_matriz_new.reshape((self.ny, self.nx)))
+            Vx_grid.append(Vx)
+            Vy_grid.append(Vy)
+
+            # Avanco no passo temporal e seu ajuste
+            simu_time += actual_dt
+
+            if abs(simu_time - target) <= tol:
+                simu_time = target
+
+            time_grid.append(simu_time)
+            dt_grid.append(actual_dt)
+
+            bar.update(actual_dt)
+            bar.set_postfix(t=f"{simu_time:.5f}",dt=f"{actual_dt:.4f}",
+                CFL=f"{dt_cfl:.4f}")
+
+        self.pressures = P_grid
+        self.saturations_w = Sw_grid
+        self.saturations_o = So_grid
+        self.Vx = Vx_grid
+        self.Vy = Vy_grid
+
+        self.time = np.asarray(time_grid)
+        self.dt_history = np.asarray(dt_grid)
+
+        self.dt = dt_max
+
+    
     def compute_error(self, analytical, times_to_compute_err : list = None):
         if times_to_compute_err == None:
             an_pressures = analytical.pressures
