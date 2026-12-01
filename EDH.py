@@ -465,7 +465,7 @@ class Numerical:
 
         self.coordinates = self.coordinates.lower()
 
-    def biphase_parameters(self, sw0, swi, sor, krw0, kro0, nw, no, pistao=False):
+    def biphase_parameters(self, sw0, swi, sor, krw0, kro0, nw, no):
         """
         Define os parâmetros de entrada do modelo bifásico.
         """
@@ -478,7 +478,7 @@ class Numerical:
         self.no = no
 
 
-        def model_parameters(self, eta: float, k: float | list, phi: float, mu: float | list, ct: float, lengths: list, area: float,
+    def model_parameters(self, eta: float, k: float | list, phi: float, mu: float | list, ct: float, lengths: list, area: float,
                          final_time: float, nt: int, rw=None, pocos : list[dict] = None, time_interesse : list = None):
         """
         Define os parâmetros de entrada do modelo.
@@ -1596,9 +1596,7 @@ class Numerical:
             P_matriz_new, _, _, _ = Solve(n=8).Gauss_Seidel(A=A_matriz_pressao, B=b_matriz_pressao, x0=x0)
 
             Vx, Vy = self.velocity_map(P_matriz_new)
-            if self.pistao is False:
-                dt_cfl = self.cfl(Sw_matriz_temp,Vx,Vy)
-            else: dt_cfl = dt_max
+            dt_cfl = self.cfl(Sw_matriz_temp,Vx,Vy)
             dt_pocos = self.cfl_poco(Sw_matriz_temp,P_matriz_new)
 
             if step < len(times_to_output) and times_to_output[step] <= simu_time + tol:
@@ -1734,13 +1732,9 @@ class Numerical:
         Se = ((Sw-self.Swi)/(1 - self.Swi - self.Sor))
 
         # Corey
-        if self.pistao is False:
-            self.krw = self.krw_max * Se ** self.nw
-            self.kro = self.kro_max * (1 - Se) ** self.no
-        else:
-            self.krw = np.where(Sw > self.Swi, 1, 0)
-            self.kro = np.where(Sw > self.Swi, 0, 1)
-
+        self.krw = self.krw_max * Se ** self.nw
+        self.kro = self.kro_max * (1 - Se) ** self.no
+        
         # Mobilidades das fases
         self.lambda_w = self.krw / self.mu_w
         self.lambda_o = self.kro / self.mu_o
