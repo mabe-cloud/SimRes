@@ -1778,6 +1778,210 @@ class Numerical:
         plt.tight_layout()
         plt.show()
 
+    
+    def p_matriz_coeff(self, A_matriz, b_matriz, P_matriz_old, well_valid_index):
+        def lambda_face(j, face, k_row, k_col, cc=False):
+            faces = {
+                'east': (0, 1, 1, 1),
+                'west': (0, -1, -1, 0),
+                'north': (-1, 0, -self.nx, 2),
+                'south': (1, 0, self.nx, 3)
+            }
+
+            deltarow, deltacolumn, dj, cc_index = faces[face]
+            k_row_bloco2 = k_row + deltarow
+            k_col_bloco2 = k_col + deltacolumn
+            j_bloco2 = j + dj
+            i = k_row - 1
+            col = k_col - 1
+            i_bloco2 = k_row_bloco2 - 1
+            col_bloco2 = k_col_bloco2 - 1
+
+            contorno = (
+                    (face == 'east' and k_col == self.nx) or
+                    (face == 'west' and k_col == 1) or
+                    (face == 'north' and k_row == 1) or
+                    (face == 'south' and k_row == self.ny))
+
+            if contorno:
+                tipo = self.cc[0][cc_index].lower()
+                if tipo == 'neumann':
+                    return None
+                elif tipo == 'dirichlet':
+                    P_face = self.cc[1][cc_index][0] # todo colocar na descricao o que e isso
+
+                    # Upwind
+                    if P_face > P_matriz_old[j]:
+                        Sw = self.cc[1][cc_index][1]
+                        Se = ((Sw - self.Swi) / (1 - self.Swi - self.Sor))
+                        krw = self.krw_max * Se ** self.nw
+                        kro = self.kro_max * (1 - Se) ** self.no
+                        lambda_w_cc = krw / self.mu_w
+                        lambda_o_cc = kro / self.mu_o
+                        return lambda_w_cc + lambda_o_cc
+                    else:
+                        return self.lambda_T[i, col]
+
+                else:
+                    raise ValueError('Condição de contorno inválida!')
+
+            else:
+
+                # upwind = bloco 1
+                if P_matriz_old[j_bloco2] < P_matriz_old[j]:
+                    return self.lambda_T[i, col]
+                # upwind = bloco 2
+                else:
+                    return self.lambda_T[i_bloco2, col_bloco2]
+
+        # Montagem dos coeficientes
+        def monta_linha(j):
+            k_row = j // self.nx + 1
+            k_col = j % self.nx + 1
+            k_east = 2/(1/self.k[k_row, k_col] + 1/self.k[k_row, k_col + 1])
+            k_west = 2/(1/self.k[k_row, k_col] + 1/self.k[k_row, k_col - 1])
+            k_north = 2/(1/self.k[k_row - 1, k_col] + 1/self.k[k_row, k_col])
+            k_south = 2/(1/self.k[k_row + 1, k_col] + 1/self.k[k_row, k_col])
+
+            lambda_te = lambda_face(j, 'east', k_row, k_col)
+            lambda_tw = lambda_face(j, 'west', k_row, k_col)
+            lambda_tn = lambda_face(j, 'north', k_row, k_col)
+            lambda_ts = lambda_face(j, 'south', k_row, k_col)
+
+            A_matriz[j, :] = 0
+            b_matriz[j] = 0
+            ap = 0
+            S = 0
+
+            # leste
+            if k_col < self.nx:
+                ae = -k_east * lambda_te / self.dx ** 2
+                ap += k_east * lambda_te / self.dx ** 2
+                A_matriz[j, j + 1] = ae
+
+            elif self.cc[0][1].lower() == 'dirichlet':
+                ap += 2 * k_east * lambda_te / self.dx ** 2
+                S += (2 * k_east * lambda_te /
+                      self.dx ** 2) * self.cc[1][1][0]
+            elif self.cc[0][1].lower() == 'neumann':
+                S += self.cc[1][1][0] / V_P
+
+            # oeste
+            if k_col > 1:
+                aw = -k_west * lambda_tw / self.dx ** 2
+                ap += k_west * lambda_tw / self.dx ** 2
+                A_matriz[j, j - 1] = aw
+
+            elif self.cc[0][0].lower() == 'dirichlet':
+                ap += 2 * k_west * lambda_tw / self.dx ** 2
+                S += (2 * k_west * lambda_tw /
+                      self.dx ** 2) * self.cc[1][0][0]
+
+            elif self.cc[0][0].lower() == 'neumann':
+                S += self.cc[1][0][0] / V_P
+
+            # norte
+            if k_row > 1:
+                an = -k_north * lambda_tn / self.dy ** 2
+                ap += k_north * lambda_tn / self.dy ** 2
+                A_matriz[j, j - self.nx] = an
+
+            elif self.cc[0][2].lower() == 'dirichlet':
+                ap += 2 * k_north * lambda_tn / self.dy ** 2
+                S += (2 * k_north * lambda_tn /
+                      self.dy ** 2) * self.cc[1][2][0]
+
+            elif self.cc[0][2].lower() == 'neumann':
+                S += self.cc[1][2][0] / V_P
+
+            # sul
+            if k_row < self.ny:
+                a_s = -k_south * lambda_ts / self.dy ** 2
+                ap += k_south * lambda_ts / self.dy ** 2
+                A_matriz[j, j + self.nx] = a_s
+
+            elif self.cc[0][3].lower() == 'dirichlet':
+                ap += 2 * k_south * lambda_ts / self.dy ** 2
+                S += (2 * k_south * lambda_ts /
+                      self.dy ** 2) * self.cc[1][3][0]
+
+            elif self.cc[0][3].lower() == 'neumann':
+                S += self.cc[1][3][0] / V_P
+
+            A_matriz[j, j] = ap
+            b_matriz[j] = S
+
+        V_P = self.h * self.dx * self.dy
+
+        # Central
+        for i in range(1, self.ny - 1):
+            for j in range(i * self.nx + 1, (i + 1) * self.nx - 1):
+                monta_linha(j)
+
+        # Fronteira Norte
+        for i in range(1, self.nx - 1):
+            monta_linha(i)
+
+        # Fronteira Sul
+        for i in range((self.ny - 1) * self.nx + 1,self.ny * self.nx - 1):
+            monta_linha(i)
+
+        # Fronteira Leste
+        for i in range(2 * self.nx - 1,(self.ny - 1) * self.nx,self.nx):
+            monta_linha(i)
+
+        # Fronteira Oeste
+        for i in range(self.nx,(self.ny - 2) * self.nx + 1,self.nx):
+            monta_linha(i)
+
+        # Canto Superior Direito
+        i = self.nx - 1
+        monta_linha(i)
+
+        # Canto Superior Esquerdo
+        i = 0
+        monta_linha(i)
+
+        # Canto Inferior Direito
+        i = self.ny * self.nx - 1
+        monta_linha(i)
+
+        # Canto Inferior Esquerdo
+        i = (self.ny - 1) * self.nx
+        monta_linha(i)
+
+        # Poços
+        if self.pocos is not None:
+            for well in self.pocos:
+                if well['tipo'] == 'produtor':
+                    if well['indice'] in well_valid_index:
+                        j = well['indice']
+                    else:
+                        raise IndexError('O poço deve estar posicionado em um bloco da região central da malha!')
+
+                    k_row = j // self.nx + 1
+                    k_col = j % self.nx + 1
+                    i = k_row - 1
+                    col = k_col - 1
+                    lamb = self.k[k_row, k_col] * self.lambda_T[i, col]
+                    req = 0.140365 * np.sqrt(self.dx ** 2 + self.dy ** 2)
+                    WI = 2 * np.pi * self.h / np.log(req / well['rw'])
+
+                    A_matriz[j, j] += lamb * WI / V_P
+                    b_matriz[j] += (lamb * WI / V_P * well['pw'])
+
+                elif well['tipo'] == 'injetor':
+                    if well['indice'] in well_valid_index:
+                        j = well['indice']
+                    else:
+                        raise IndexError('O poço deve estar posicionado em um bloco da região central da malha!')
+                    # well['qw'] é vazão total...
+                    b_matriz[j] += well['qw'] / V_P
+
+                else:
+                    raise ValueError('Poço deve ser produtor ou injetor! Verifique a definição do poço.')
+        return A_matriz, b_matriz
+
     def calc_saturacoes(self, P_matriz_new, SW_matriz_old, well_valid_index):
         V_P = self.h * self.dx * self.dy
         lambda_w = self.lambda_w
@@ -2052,7 +2256,7 @@ class Numerical:
         self.E_max_abs = E_max_abs
         self.local_error_grids = local_error_grids
         self.times_found = times_found
-
+        
     def velocity_map(self, P_grid):
         def media_harmonica(k1, k2):
             return 2/(1/k1+1/k2)
@@ -2065,53 +2269,145 @@ class Numerical:
         kx_face = media_harmonica(k_grid[:,:-1], k_grid[:,1:])
         ky_face = media_harmonica(k_grid[:-1,:], k_grid[1:,:])
 
-        vx_face[:,1:-1] = (-kx_face/self.mu*(P_grid[:,1:] - P_grid[:,:-1])/self.dx)
-        vy_face[1:-1,:] = -(-ky_face/self.mu*(P_grid[:-1,:] - P_grid[1:,:])/self.dy)
-
         # Fronteiras
         # Usando a matriz expandida de permeabilidades para calcular k nas faces da fronteira
-        k_w = media_harmonica(self.k[1:-1, 0],self.k[1:-1, 1])
-        k_e = media_harmonica(self.k[1:-1, -2],self.k[1:-1, -1])
-        k_n = media_harmonica(self.k[0, 1:-1],self.k[1, 1:-1])
-        k_s = media_harmonica(self.k[-2, 1:-1],self.k[-1, 1:-1])
-        if 'mdf' == self.method.lower():
-            if self.cc[0][0].lower() == 'dirichlet':
-                dPdx_w = (-8/3*self.cc[1][0]+ 3 * P_grid[:, 0]-1/3 * P_grid[:, 1])/self.dx
-                vx_face[:, 0] = -k_w/self.mu*dPdx_w
+        k_w = media_harmonica(self.k[1:-1, 0], self.k[1:-1, 1])
+        k_e = media_harmonica(self.k[1:-1, -2], self.k[1:-1, -1])
+        k_n = media_harmonica(self.k[0, 1:-1], self.k[1, 1:-1])
+        k_s = media_harmonica(self.k[-2, 1:-1], self.k[-1, 1:-1])
+
+        if 'bifasico' != self.method.lower():
+            vx_face[:,1:-1] = (-kx_face/self.mu*(P_grid[:,1:] - P_grid[:,:-1])/self.dx)
+            vy_face[1:-1,:] = -(-ky_face/self.mu*(P_grid[:-1,:] - P_grid[1:,:])/self.dy)
+
+            if 'mdf' == self.method.lower():
+                if self.cc[0][0].lower() == 'dirichlet':
+                    dPdx_w = (-8/3*self.cc[1][0]+ 3 * P_grid[:, 0]-1/3 * P_grid[:, 1])/self.dx
+                    vx_face[:, 0] = -k_w/self.mu*dPdx_w
+                else:
+                    vx_face[:, 0] = 0
+                if self.cc[0][1].lower() == 'dirichlet':
+                    dPdx_e = (8/3*self.cc[1][1]-3*P_grid[:, -1]+ 1/3*P_grid[:, -2])/self.dx
+                    vx_face[:, -1] = -k_e/self.mu*dPdx_e
+                else:
+                    vx_face[:, -1] = 0
+                if self.cc[0][2].lower() == 'dirichlet':
+                    dPdy_n = (8/3*self.cc[1][2]-3*P_grid[0, :]+ 1/3*P_grid[1, :])/self.dy
+                    vy_face[0, :] =  k_n/self.mu * dPdy_n
+                else:
+                    vy_face[0, :] = 0
+                if self.cc[0][3].lower() == 'dirichlet':
+                    dPdy_s = (-8/3*self.cc[1][3]+3*P_grid[-1, :]-1/3*P_grid[-2, :])/self.dy
+                    vy_face[-1, :] = k_s/self.mu*dPdy_s
+                else:
+                    vy_face[-1, :] = 0
             else:
-                vx_face[:, 0] = 0
-            if self.cc[0][1].lower() == 'dirichlet':
-                dPdx_e = (8/3*self.cc[1][1]-3*P_grid[:, -1]+ 1/3*P_grid[:, -2])/self.dx
-                vx_face[:, -1] = -k_e/self.mu*dPdx_e
-            else:
-                vx_face[:, -1] = 0
-            if self.cc[0][2].lower() == 'dirichlet':
-                dPdy_n = (8/3*self.cc[1][2]-3*P_grid[0, :]+ 1/3*P_grid[1, :])/self.dy
-                vy_face[0, :] =  k_n/self.mu * dPdy_n
-            else:
-                vy_face[0, :] = 0
-            if self.cc[0][3].lower() == 'dirichlet':
-                dPdy_s = (-8/3*self.cc[1][3]+3*P_grid[-1, :]-1/3*P_grid[-2, :])/self.dy
-                vy_face[-1, :] = k_s/self.mu*dPdy_s
-            else:
-                vy_face[-1, :] = 0
+                if self.cc[0][0].lower() == 'dirichlet':
+                    vx_face[:, 0] = -2*k_w/(self.mu*self.dx)*(-self.cc[1][0]+P_grid[:, 0])
+                else:
+                    vx_face[:, 0] = 0
+                if self.cc[0][1].lower() == 'dirichlet':
+                    vx_face[:, -1] = -2*k_e/(self.mu*self.dx)*(-P_grid[:, -1]+self.cc[1][1])
+                else:
+                    vx_face[:, -1] = 0
+                if self.cc[0][2].lower() == 'dirichlet':
+                    vy_face[0, :] =  -2*k_n/(self.mu*self.dy)*(self.cc[1][2] - P_grid[0, :])
+                else:
+                    vy_face[0, :] = 0
+                if self.cc[0][3].lower() == 'dirichlet':
+                    vy_face[-1, :] = -2 * k_s / (self.mu * self.dy) * (P_grid[-1, :] - self.cc[1][3])
+                else:
+                    vy_face[-1, :] = 0
         else:
+            def lambda_T_corey(Sw):
+                Se = (Sw - self.Swi) / (1 - self.Swi - self.Sor)
+                krw = self.krw_max * Se ** self.nw
+                kro = self.kro_max * (1 - Se) ** self.no
+
+                return krw / self.mu_w + kro / self.mu_o
+            lambda_T = self.lambda_T
+            lambda_T = np.asarray(lambda_T).reshape((self.ny, self.nx))
+
+            # Verifica em tod0 o array a condicao e atribui o valor com upwind
+            lambda_T_x = np.where(
+                P_grid[:, :-1] >= P_grid[:, 1:],
+                lambda_T[:, :-1],
+                lambda_T[:, 1:]
+            )
+            lambda_T_y = np.where(
+                P_grid[:-1, :] >= P_grid[1:, :],
+                lambda_T[:-1, :],
+                lambda_T[1:, :]
+            )
+
+            vx_face[:, 1:-1] = (-kx_face* lambda_T_x* (P_grid[:, 1:] - P_grid[:, :-1])/ self.dx)
+            vy_face[1:-1, :] = -(-ky_face* lambda_T_y* (P_grid[:-1, :] - P_grid[1:, :])/ self.dy)
+            # if self.cc[0][0].lower() == 'dirichlet':
+            #     P_face = self.cc[1][0][0]
+            #     if P_face > P_grid[:, 0]:
+            #         Sw = self.cc[1][0][1] # TODO PARTINDO DO PRESSUPOSTO QUE EM self.cc[1][0][1] O USUÁRIO DEFINE O SW DA FACE COM DIRICHLET...
+            #         Se = ((Sw - self.Swi) / (1 - self.Swi - self.Sor))
+            #         krw = self.krw_max * Se ** self.nw
+            #         kro = self.kro_max * (1 - Se) ** self.no
+            #         lambda_w_face = krw / self.mu_w + kro / self.mu_o
+            #         vx_face[:, 0] = (-2 * k_w * lambda_w_face/ self.dx* (-self.cc[1][0][0] + P_grid[:, 0]))
+            #     else:
+            #         vx_face[:, 0] = (-2 * k_w *  lambda_T[:, 0]/ self.dx* (-self.cc[1][0][0] + P_grid[:, 0]))
+            # elif self.cc[0][0].lower() == 'neumann':
+            #     vx_face[:, 0] = self.cc[1][0][0] / (self.h * self.dy) # TODO PARTINDO DO PRESSUPOSTO QUE EM self.cc[1][0][0] O USUÁRIO DEFINE a vazao total DA FACE COM newumann...
+
             if self.cc[0][0].lower() == 'dirichlet':
-                vx_face[:, 0] = -2*k_w/(self.mu*self.dx)*(-self.cc[1][0]+P_grid[:, 0])
-            else:
-                vx_face[:, 0] = 0
+                P_face = self.cc[1][0][0]
+                Sw_face = self.cc[1][0][1] # TODO PARTINDO DO PRESSUPOSTO QUE EM self.cc[1][0][1] O USUÁRIO DEFINE O SW DA FACE COM DIRICHLET...
+                condicao = P_face > P_grid[:, 0]
+                lambda_face = np.where(
+                    condicao,
+                    lambda_T_corey(Sw_face),
+                    lambda_T[:, 0]
+                )
+                vx_face[:, 0] = (-2 * k_w * lambda_face / self.dx * (-P_face + P_grid[:, 0]))
+            elif self.cc[0][0].lower() == 'neumann':
+                    vx_face[:, 0] = self.cc[1][0][0] / (self.h * self.dy) # TODO PARTINDO DO PRESSUPOSTO QUE EM self.cc[1][0][0] O USUÁRIO DEFINE a vazao total DA FACE COM newumann...
+
             if self.cc[0][1].lower() == 'dirichlet':
-                vx_face[:, -1] = -2*k_e/(self.mu*self.dx)*(-P_grid[:, -1]+self.cc[1][1])
-            else:
-                vx_face[:, -1] = 0
+                P_face = self.cc[1][1][0]
+                Sw_face = self.cc[1][1][1]
+                mascara = P_face > P_grid[:, -1]
+                lambda_face = np.where(
+                    mascara,
+                    lambda_T_corey(Sw_face),
+                    lambda_T[:, -1]
+                )
+                vx_face[:, -1] = (-2 * k_e * lambda_face / self.dx * (-P_grid[:, -1] + P_face))
+            elif self.cc[0][1].lower() == 'neumann':
+                    vx_face[:, -1] = self.cc[1][1][0] / (self.h * self.dy)
+
             if self.cc[0][2].lower() == 'dirichlet':
-                vy_face[0, :] =  -2*k_n/(self.mu*self.dx)*(self.cc[1][2] - P_grid[0, :])
-            else:
-                vy_face[0, :] = 0
+                P_face = self.cc[1][2][0]
+                Sw_face = self.cc[1][2][1]
+                mascara = P_face > P_grid[0, :]
+                lambda_face = np.where(
+                    mascara,
+                    lambda_T_corey(Sw_face),
+                    lambda_T[0, :]
+                )
+                vy_face[0,:] = -(-2 * k_n * lambda_face / self.dy * (-P_grid[0, :] + P_face))
+            elif self.cc[0][2].lower() == 'neumann':
+                    vy_face[0, :] = self.cc[1][2][0] / (self.h * self.dx)
+
             if self.cc[0][3].lower() == 'dirichlet':
-                vy_face[-1, :] = -2 * k_s / (self.mu * self.dx) * (P_grid[-1, :] - self.cc[1][3])
-            else:
-                vy_face[-1, :] = 0
+                P_face = self.cc[1][3][0]
+                Sw_face = self.cc[1][3][1]
+                mascara = P_face > P_grid[-1, :]
+                lambda_face = np.where(
+                    mascara,
+                    lambda_T_corey(Sw_face),
+                    lambda_T[-1, :]
+                )
+                vy_face[-1,:] = -(-2 * k_s * lambda_face / self.dy * (P_grid[-1, :] - P_face))
+            elif self.cc[0][3].lower() == 'neumann':
+                    vy_face[-1, :] = self.cc[1][3][0] / (self.h * self.dx)
+
         Vx = (vx_face[:, :-1] + vx_face[:, 1:])/2
         Vy = (vy_face[:-1, :] + vy_face[1:, :])/2
 
@@ -2121,7 +2417,7 @@ class Numerical:
                 pos_to_plot: list = None, units: str = 'SI', cmap=None):
         from PostProcess import plot_p_curves, plot_p
         from PostProcess import plot_p2d_map, plot_p2d_3Dsurface
-        from PostProcess import maps_plot_2D, well_plots_2D, velocity_field
+        from PostProcess import maps_plot_2D, well_plots_2D, velocity_field, maps_sat_plot_2D
 
         if self.dimension == 1:
             try:
@@ -2132,25 +2428,58 @@ class Numerical:
                 plot_p(self.R_list, self.pressures, self.time_list, title, xlim, times_to_plot, pos_to_plot, units)
 
         elif self.dimension == 2:
-            plot_p2d_map(self.L_list, self.pressures, self.time_list, title, times_to_plot, units, cmap=cmap)
-            plot_p2d_3Dsurface(self.L_list, self.pressures, self.time_list, title, times_to_plot, units, cmap=cmap)
-            maps_plot_2D(self.time_list, times_to_plot, self.L_list, self.pressures, units=units, cmap=cmap)
-            velocity_field(self.time_list, times_to_plot, self.L_list, self.Vx, self.Vy, units=units, cmap=cmap)
-
+            if 'bifasico' != self.method.lower():
+                plot_p2d_map(self.L_list, self.pressures, self.time_list, title, times_to_plot, units, cmap=cmap)
+                plot_p2d_3Dsurface(self.L_list, self.pressures, self.time_list, title, times_to_plot, units, cmap=cmap)
+                maps_plot_2D(self.time_list, times_to_plot, self.L_list, self.pressures, units=units, cmap=cmap)
+                velocity_field(self.time_list, times_to_plot, self.L_list, self.Vx, self.Vy, units=units, cmap=cmap)
+            else:
+                plot_p2d_map(self.L_list, self.pressures, self.time, title, times_to_plot, units, cmap=cmap)
+                plot_p2d_3Dsurface(self.L_list, self.pressures, self.time, title, times_to_plot, units, cmap=cmap)
+                maps_plot_2D(self.time, times_to_plot, self.L_list, self.pressures, units=units, cmap=cmap)
+                velocity_field(self.time, times_to_plot, self.L_list, self.Vx, self.Vy, units=units, cmap=cmap)
+            if 'bifasico' ==self.method.lower():
+                pass
+                maps_sat_plot_2D(self.time, times_to_plot, self.L_list, self.saturations_w, self.saturations_o, units=units, cmap=None)
             if self.pocos is not None:
-                for well in self.pocos:
-                    if well['tipo'] == 'produtor':
-                        prod_acul = [0]
-                        for i in range(1, len(well['q_list'])):
-                            delta_vol = 0.5 * (well['q_list'][i-1] + well['q_list'][i]) * self.dt
-                            prod_acul.append(prod_acul[-1] + delta_vol)
-                        well['prod_acul'] = prod_acul
-                    elif well['tipo'] == 'injetor':
-                        inj_acul = [0]
-                        for i in range(1, len(well['p_list'])):
-                            inj_acul.append(inj_acul[-1] + well['qw'] * self.dt)
-                        well['inj_acul'] = inj_acul
-                well_plots_2D(self.time_list, self.pocos, units=units)
+                if 'bifasico' != self.method.lower():
+                    for well in self.pocos:
+                        if well['tipo'] == 'produtor':
+                            prod_acul = [0]
+                            for i in range(1, len(well['q_list'])):
+                                delta_vol = 0.5 * (well['q_list'][i-1] + well['q_list'][i]) * self.dt
+                                prod_acul.append(prod_acul[-1] + delta_vol)
+                            well['prod_acul'] = prod_acul
+                        elif well['tipo'] == 'injetor':
+                            inj_acul = [0]
+                            for i in range(1, len(well['p_list'])):
+                                inj_acul.append(inj_acul[-1] + well['qw'] * self.dt)
+                            well['inj_acul'] = inj_acul
+                    well_plots_2D(self.time_list, self.pocos, units=units)
+                else:
+                    for well in self.pocos:
+                        if well['tipo'] == 'produtor':
+                            prod_acul = [0]
+                            prod_acul_o = [0]
+                            prod_acul_w = [0]
+                            for i in range(1, len(well['q_list'])):
+                                delta_vol = 0.5 * (well['q_list'][i - 1] + well['q_list'][i]) * self.dt_history[i]
+                                prod_acul.append(prod_acul[-1] + delta_vol)
+                                delta_vol_o = 0.5 * (well['q_list_o'][i - 1] + well['q_list_o'][i]) * self.dt_history[i]
+                                prod_acul_o.append(prod_acul_o[-1] + delta_vol_o)
+                                delta_vol_w = 0.5 * (well['q_list_w'][i - 1] + well['q_list_w'][i]) * self.dt_history[i]
+                                prod_acul_w.append(prod_acul_w[-1] + delta_vol_w)
+                            well['prod_acul'] = prod_acul
+                            well['prod_acul_o'] = prod_acul_o
+                            well['prod_acul_w'] = prod_acul_w
+                        elif well['tipo'] == 'injetor':
+                            inj_acul = [0]
+                            for i in range(1, len(well['p_list'])):
+                                inj_acul.append(inj_acul[-1] + well['qw'] * self.dt_history[i])
+                            well['inj_acul'] = inj_acul
+                    q_times = [self.dt_history[:i+1].sum() for i in range(len(self.dt_history))]
+                    well_plots_2D(q_times, self.pocos, units=units)
+
 
 ########################################################################################
 def mapa_permeabilidade(nx, ny, k_low, k_up, file_path='.', file_name='mapa_permeabilidade.csv', plot=True, seed=None):
