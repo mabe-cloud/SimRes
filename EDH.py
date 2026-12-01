@@ -1663,6 +1663,342 @@ class Numerical:
 
         self.dt = dt_max
 
+    def cfl(self, Sw_matriz, Vx, Vy):
+        Sw = np.asarray(Sw_matriz).reshape((self.ny, self.nx))
+        Se = ((Sw - self.Swi) / (1 - self.Swi - self.Sor))
+        V_p = self.h * self.dx * self.dy
+        Q_Tp = np.sqrt((Vx*self.h*self.dy)**2 + (Vy*self.h*self.dx)**2)
+        dFdSw = 1/(1-self.Swi-self.Sor)*1/((self.lambda_T)**2)*(self.lambda_o*(self.krw_max/self.mu_w*self.nw*Se**(self.nw-1))+self.lambda_w*(self.kro_max/self.mu_o*self.no*(1-Se)**(self.no-1)))
+        dt = np.min(self.phi*V_p/(Q_Tp*dFdSw))
+        if dt < 0 or np.isinf(dt):
+            return self.dt
+        return dt
+
+    def cfl_poco(self, Sw_matriz, P_matriz_new):
+        dt_limite = 1000000
+        if self.pocos is None:
+            return dt_limite
+        else:
+            Sw = np.asarray(Sw_matriz).reshape((self.ny, self.nx))
+            Se = ((Sw - self.Swi) / (1 - self.Swi - self.Sor))
+            V_p = self.h * self.dx * self.dy
+            Sw_max = 1 - self.Sor
+            Sw_min = self.Swi
+            dFdSw = 1 / (1 - self.Swi - self.Sor) * 1 / ((self.lambda_T) ** 2) * (
+                        self.lambda_o * (self.krw_max / self.mu_w * self.nw * Se ** (self.nw - 1)) + self.lambda_w * (
+                            self.kro_max / self.mu_o * self.no * (1 - Se) ** (self.no - 1)))
+
+            for well in self.pocos:
+                j = well['indice']
+                Sw_j = Sw_matriz[j]
+                if well['tipo'] == 'injetor':
+                    q_w = well['fw'] * well['qw']
+
+                elif well['tipo'] == 'produtor':
+                    k_row = j // self.nx + 1
+                    k_col = j % self.nx + 1
+                    i = k_row - 1
+                    col = k_col - 1
+                    lamb = self.k[k_row, k_col] * self.lambda_T[i, col]
+                    req = 0.140365 * np.sqrt(self.dx ** 2 + self.dy ** 2)
+                    WI = 2 * np.pi * self.h / (np.log(req / well['rw']))
+                    q_T =lamb * WI * (well['pw'] - P_matriz_new[j])
+                    fw =self.lambda_w[i, col]/self.lambda_T[i, col]
+                    q_w = fw * q_T
+
+                if q_w > 0:
+                    if Sw_max - Sw_j <= 0:
+                        raise ValueError(f"Bloco {j} injetou mais água do que o fisicamente possível!")
+                    elif Sw_j - Sw_min <= 0:
+                        raise ValueError(f"Bloco {j} deslocou mais água do que o fisicamente possível!")
+
+                    dt_local = self.phi*V_p/(q_w*dFdSw[i, col])
+
+                elif q_w < 0:
+                    if Sw_max - Sw_j <= 0:
+                        raise ValueError(f"Bloco {j} tem mais água do que o fisicamente possível!")
+                    elif Sw_j - Sw_min <= 0:
+                        raise ValueError(f"Bloco {j} tem menos mais água do que o fisicamente possível!")
+                    dt_local = abs(self.phi*V_p/(q_w*dFdSw[i, col]))
+
+                else:
+                    dt_local = dt_limite
+
+                dt_limite = min(dt_limite, dt_local)
+
+            return dt_limite
+
+
+    def calc_mobilidades(self, Sw_matriz):
+        Sw = np.asarray(Sw_matriz).reshape((self.ny, self.nx))
+        Se = ((Sw-self.Swi)/(1 - self.Swi - self.Sor))
+
+        # Corey
+        if self.pistao is False:
+            self.krw = self.krw_max * Se ** self.nw
+            self.kro = self.kro_max * (1 - Se) ** self.no
+        else:
+            self.krw = np.where(Sw > self.Swi, 1, 0)
+            self.kro = np.where(Sw > self.Swi, 0, 1)
+
+        # Mobilidades das fases
+        self.lambda_w = self.krw / self.mu_w
+        self.lambda_o = self.kro / self.mu_o
+
+        # Mobilidade total
+        self.lambda_T = self.lambda_w + self.lambda_o
+
+    def plot_permeabilidade_relativa(self, mostrar_fw=False):
+        # TODO talvez por no posprocesso
+        Sw = np.linspace(self.Swi, 1.0 - self.Sor, 100)
+        Se = (Sw - self.Swi) / (1.0 - self.Swi - self.Sor)
+        krw = self.krw_max * Se ** self.nw
+        kro = self.kro_max * (1 - Se) ** self.no
+
+        fig, ax = plt.subplots(figsize=(8, 5), dpi=120)
+        ax.plot(Sw, krw, color='blue', linewidth=2.2, label=r'$k_{rw}$')
+        ax.plot(Sw, kro, color='red', linewidth=2.2, label=r'$k_{ro}$')
+
+        if mostrar_fw:
+            lambda_w = krw / self.mu_w
+            lambda_o = kro / self.mu_o
+            fw = lambda_w / (lambda_w + lambda_o)
+            ax.plot(Sw, fw, color='green', linestyle='--', label=r'$F_w$')
+
+        ax.axvline(self.Swi, color='gray', linestyle=':', label=f'$S_{{wi}} = {self.Swi:.2f}$')
+        ax.axvline(1 - self.Sor, color='black', linestyle=':', label=f'$1 - S_{{or}} = {1 - self.Sor:.2f}$')
+
+        ax.set_title('Curvas de Permeabilidade Relativa -- Modelo de Corey', fontsize=13, pad=12)
+        ax.set_xlabel(r'$S_w$', fontsize=11)
+        ax.set_ylabel('$k_r$', fontsize=11)
+        ax.set_xlim(0, 1)
+        ax.set_ylim(0, max(1, self.krw_max, self.kro_max))
+        ax.grid(True, linestyle='--', alpha=0.5)
+        ax.legend(loc='best')
+        plt.tight_layout()
+        plt.show()
+
+    def calc_saturacoes(self, P_matriz_new, SW_matriz_old, well_valid_index):
+        V_P = self.h * self.dx * self.dy
+        lambda_w = self.lambda_w
+        lambda_T = self.lambda_T
+        Sw_matriz = np.zeros_like(SW_matriz_old)
+
+        def lambda_face(j, face, k_row, k_col):
+            faces = {
+                'east': (0, 1, 1, 1),
+                'west': (0, -1, -1, 0),
+                'north': (-1, 0, -self.nx, 2),
+                'south': (1, 0, self.nx, 3)
+            }
+
+            deltarow, deltacolumn, dj, cc_index = faces[face]
+
+            k_row_bloco2 = k_row + deltarow
+            k_col_bloco2 = k_col + deltacolumn
+            j_bloco2 = j + dj
+            i = k_row - 1
+            col = k_col - 1
+
+            contorno = (
+                    (face == 'east' and k_col == self.nx) or
+                    (face == 'west' and k_col == 1) or
+                    (face == 'north' and k_row == 1) or
+                    (face == 'south' and k_row == self.ny))
+
+            if contorno:
+                tipo = self.cc[0][cc_index].lower()
+                if tipo == 'neumann':
+                    return None
+                elif tipo == 'dirichlet':
+                    P_face = self.cc[1][cc_index][0]
+
+                    # Upwind
+                    if P_face > P_matriz_new[j]:
+                        Sw = self.cc[1][cc_index][1]
+                        Se = ((Sw - self.Swi) / (1 - self.Swi - self.Sor))
+                        krw = self.krw_max * Se ** self.nw
+                        kro = self.kro_max * (1 - Se) ** self.no
+                        lambda_w_cc = krw / self.mu_w
+                        return lambda_w_cc
+                    else:
+                        return lambda_w[i, col]
+
+                else:
+                    raise ValueError('Condição de contorno inválida!')
+
+            else:
+                # upwind = bloco 1
+                if P_matriz_new[j_bloco2] < P_matriz_new[j]:
+                    return lambda_w[i, col]
+                # upwind = bloco 2
+                else:
+                    return lambda_w[k_row_bloco2 - 1,
+                                k_col_bloco2 - 1]
+
+        # Montagem dos coeficientes
+        def calcular(j):
+            k_row = j // self.nx + 1
+            k_col = j % self.nx + 1
+            k_east = 2/(1/self.k[k_row, k_col] + 1/self.k[k_row, k_col + 1])
+            k_west = 2/(1/self.k[k_row, k_col] + 1/self.k[k_row, k_col - 1])
+            k_north = 2/(1/self.k[k_row - 1, k_col] + 1/self.k[k_row, k_col])
+            k_south = 2/(1/self.k[k_row + 1, k_col] + 1/self.k[k_row, k_col])
+
+            lambda_we = lambda_face(j, 'east', k_row, k_col)
+            lambda_ww = lambda_face(j, 'west', k_row, k_col)
+            lambda_wn = lambda_face(j, 'north', k_row, k_col)
+            lambda_ws = lambda_face(j, 'south', k_row, k_col)
+
+            i = k_row - 1
+            col = k_col - 1
+
+            ap = 0
+            ae = 0
+            aw = 0
+            an = 0
+            a_s = 0
+            S = 0
+
+            # leste
+            if k_col < self.nx:
+                ae = self.dt/(self.phi*self.dx**2) * k_east * lambda_we*P_matriz_new[j+1]
+                ap -= self.dt/(self.phi*self.dx**2) * k_east * lambda_we*P_matriz_new[j]
+
+            elif self.cc[0][1].lower() == 'dirichlet':
+                ap -= 2*self.dt/(self.phi*self.dx**2) * k_east * lambda_we*P_matriz_new[j]
+                S += 2*self.dt/(self.phi*self.dx**2) * k_east * lambda_we*self.cc[1][1][0]
+                ae = 0
+            elif self.cc[0][1].lower() == 'neumann':
+                if self.cc[1][1][0] < 0:  # fronteira "produz":
+                    S += self.dt * self.cc[1][1][0] * (lambda_w[i, col] / lambda_T[i, col]) / (self.phi * V_P)
+                else: # fronteira injeta - usando Fw = self.cc[1][3][1]
+                    S += self.dt*self.cc[1][1][0]*self.cc[1][1][1]/(self.phi*V_P) # TODO self.cc[1][3][0]=qT | self.cc[1][3][1]=FW
+                ae = 0
+
+            # oeste
+            if k_col > 1:
+                aw = self.dt/(self.phi*self.dx**2) * k_west * lambda_ww*P_matriz_new[j-1]
+                ap -= self.dt/(self.phi*self.dx**2) * k_west * lambda_ww*P_matriz_new[j]
+
+            elif self.cc[0][0].lower() == 'dirichlet':
+                ap -= 2*self.dt/(self.phi*self.dx**2) * k_west * lambda_ww*P_matriz_new[j]
+                S += 2*self.dt/(self.phi*self.dx**2) * k_west * lambda_ww*self.cc[1][0][0]
+                aw = 0
+
+            elif self.cc[0][0].lower() == 'neumann':
+                if self.cc[1][0][0] < 0:  # fronteira "produz":
+                    S += self.dt * self.cc[1][0][0] * (lambda_w[i, col] / lambda_T[i, col]) / (self.phi * V_P)
+                else: # fronteira injeta - usando Fw = self.cc[1][3][1]
+                    S += self.dt*self.cc[1][0][0]*self.cc[1][0][1]/(self.phi*V_P)
+                aw = 0
+
+            # norte
+            if k_row > 1:
+                an = self.dt/(self.phi*self.dy**2) * k_north * lambda_wn*P_matriz_new[j-self.nx]
+                ap -= self.dt/(self.phi*self.dy**2) * k_north * lambda_wn*P_matriz_new[j]
+
+            elif self.cc[0][2].lower() == 'dirichlet':
+                ap -= 2*self.dt/(self.phi*self.dy**2) * k_north * lambda_wn*P_matriz_new[j]
+                S += 2*self.dt/(self.phi*self.dy**2) * k_north * lambda_wn*self.cc[1][2][0]
+                an = 0
+
+            elif self.cc[0][2].lower() == 'neumann':
+                if self.cc[1][2][0] < 0:  # fronteira "produz"
+                    S += self.dt * self.cc[1][2][0] * (lambda_w[i, col] / lambda_T[i, col]) / (self.phi * V_P)
+                else: # fronteira injeta - usando Fw = self.cc[1][3][1]
+                    S += self.dt*self.cc[1][2][0]*self.cc[1][2][1]/(self.phi*V_P)
+                an = 0
+
+            # sul
+            if k_row < self.ny:
+                a_s = self.dt/(self.phi*self.dy**2) * k_south * lambda_ws*P_matriz_new[j+self.nx]
+                ap -= self.dt/(self.phi*self.dy**2) * k_south * lambda_ws*P_matriz_new[j]
+
+            elif self.cc[0][3].lower() == 'dirichlet':
+                ap -= 2*self.dt/(self.phi*self.dy**2) * k_south * lambda_ws*P_matriz_new[j]
+                S += 2*self.dt/(self.phi*self.dy**2) * k_south * lambda_ws*self.cc[1][3][0]
+                a_s = 0
+
+            elif self.cc[0][3].lower() == 'neumann':
+                if self.cc[1][3][0] < 0 : # fronteira "produz":
+                    S += self.dt * self.cc[1][3][0] * (lambda_w[i, col] / lambda_T[i, col]) / (self.phi * V_P)
+                else: # fronteira injeta - usando Fw = self.cc[1][3][1]
+                    S +=  self.dt*self.cc[1][3][0]*self.cc[1][3][1]/(self.phi*V_P)
+                a_s = 0
+            Sw_matriz[j] = ap+ae+aw+an+a_s + S + SW_matriz_old[j]
+            return Sw_matriz
+
+        # Central
+        for i in range(1, self.ny - 1):
+            for j in range(i * self.nx + 1, (i + 1) * self.nx - 1):
+                Sw_matriz = calcular(j)
+
+        # Fronteira Norte
+        for i in range(1, self.nx - 1):
+            Sw_matriz = calcular(i)
+
+        # Fronteira Sul
+        for i in range((self.ny - 1) * self.nx + 1,self.ny * self.nx - 1):
+            Sw_matriz = calcular(i)
+
+        # Fronteira Leste
+        for i in range(2 * self.nx - 1,(self.ny - 1) * self.nx,self.nx):
+            Sw_matriz = calcular(i)
+
+        # Fronteira Oeste
+        for i in range(self.nx,(self.ny - 2) * self.nx + 1,self.nx):
+            Sw_matriz = calcular(i)
+
+        # Canto Superior Direito
+        i = self.nx - 1
+        Sw_matriz = calcular(i)
+
+        # Canto Superior Esquerdo
+        i = 0
+        Sw_matriz = calcular(i)
+
+        # Canto Inferior Direito
+        i = self.ny * self.nx - 1
+        Sw_matriz = calcular(i)
+
+        # Canto Inferior Esquerdo
+        i = (self.ny - 1) * self.nx
+        Sw_matriz = calcular(i)
+
+        if self.pocos is not None:
+            for well in self.pocos:
+                if well['tipo'] == 'produtor':
+                    if well['indice'] in well_valid_index:
+                        j = well['indice']
+                    else:
+                        raise IndexError('O poço deve estar posicionado em um bloco da região central da malha!')
+
+                    k_row = j // self.nx + 1
+                    k_col = j % self.nx + 1
+                    i = k_row - 1
+                    col = k_col - 1
+                    req = 0.140365 * np.sqrt(self.dx ** 2 + self.dy ** 2)
+                    WI = 2 * np.pi * self.h / np.log(req / well['rw'])
+                    # Considera-se que a pressao do poco e menor que a pressao do bloco (esta produzindo!)
+                    q_T_prod = self.k[k_row, k_col]*lambda_T[i, col] * WI*(well['pw'] - P_matriz_new[j])
+                    q_w_prod = (lambda_w[i, col] / lambda_T[i, col]) * q_T_prod
+                    Sw_matriz[j] += (self.dt / (self.phi * V_P)* q_w_prod)
+
+                elif well['tipo'] == 'injetor':
+                    if well['indice'] in well_valid_index:
+                        j = well['indice']
+                    else:
+                        raise IndexError('O poço deve estar posicionado em um bloco da região central da malha!')
+                    q_T_inj = well['qw']
+                    fw_inj = well['fw']
+                    q_w_inj = fw_inj * q_T_inj
+                    Sw_matriz[j] += (self.dt / (self.phi * V_P)*q_w_inj)
+                else:
+                    raise ValueError('Poço deve ser produtor ou injetor! Verifique a definição do poço.')
+        So_matriz = 1-Sw_matriz
+        return Sw_matriz, So_matriz
+
     
     def compute_error(self, analytical, times_to_compute_err : list = None):
         if times_to_compute_err == None:
