@@ -156,10 +156,12 @@ def plot_p2d_map(L: list, Pressures: list, time_list: list, title : str = None, 
     idxs = []
     times_found = []
     for selected_time in times_to_plot:
-        for idx, time in enumerate(time_list):
-            if time == selected_time:
-                idxs.append(idx)
-                times_found.append(time)
+        t_aprox = min(range(len(time_list)), key=lambda i: abs(time_list[i] - selected_time))
+        times_found.append(time_list[t_aprox])
+        #for idx, time in enumerate(time_list):
+        #    if time == selected_time:
+        #        idxs.append(idx)
+        #        times_found.append(time)
 
     for pressure, time in zip(Pressures, time_list):
         if time in times_found:
@@ -198,15 +200,17 @@ def plot_p2d_3Dsurface(L: list, Pressures: list, time_list: list, title : str = 
     idxs = []
     times_found = []
     for selected_time in times_to_plot:
-        for idx, time in enumerate(time_list):
-            if time == selected_time:
-                idxs.append(idx)
-                times_found.append(time)
+        t_aprox = min(range(len(time_list)), key=lambda i: abs(time_list[i] - selected_time))
+        times_found.append(time_list[t_aprox])
+        #for idx, time in enumerate(time_list):
+        #    if time == selected_time:
+        #        idxs.append(idx)
+        #        times_found.append(time)
     X, Y = np.meshgrid(L[0], L[1])
     for pressure, time in zip(Pressures, time_list):
         if time in times_found:
 
-            p_fig = plt.figure(figsize=(13, 13))
+            p_fig = plt.figure(figsize=(10, 10))
             ax = p_fig.add_subplot(111, projection='3d')
             surf = ax.plot_surface(X, Y, pressure, cmap=mapa, vmin=vmin, vmax=vmax)
             ax.set_xlabel(f'Posição X ({m_unidade})')
@@ -356,10 +360,12 @@ def maps_plot_2D(time_list, t_selected, L_list, Pressures, units = 'SI', cmap=No
     idxs = []
     times_found = []
     for selected_time in t_selected:
-        for idx, time in enumerate(time_list):
-            if time == selected_time:
-                idxs.append(idx)
-                times_found.append(time)
+        t_aprox = min(range(len(time_list)), key=lambda i: abs(time_list[i] - selected_time))
+        times_found.append(time_list[t_aprox])
+        #for idx, time in enumerate(time_list):
+            #if time == selected_time:
+            #    idxs.append(idx)
+            #    times_found.append(time)
 
     n_plots = len(times_found)
 
@@ -394,10 +400,81 @@ def maps_plot_2D(time_list, t_selected, L_list, Pressures, units = 'SI', cmap=No
     fig.suptitle('Evolução temporal do campo de pressões 2D',size=16)
     plt.show()
 
+
+def maps_sat_plot_2D(time_list, t_selected, L_list, Sw_grid, So_grid, units = 'SI', cmap=None):
+    """
+    Plota mapas comparativos para tempos específicos do mapa de saturacoes.
+    """
+
+    if units == "SI":
+        t_unidade = 's'
+        p_unidade = 'Pa'
+        m_unidade = 'm'
+    elif units == 'BR':
+        t_unidade = 'h'
+        p_unidade = 'kgf/cm$^2$'
+        m_unidade = 'm'
+    else:
+        t_unidade = 'h'
+        p_unidade = 'psi'
+        m_unidade = 'ft'
+
+
+    vmin = min(np.min(grid) for grid in Sw_grid)
+    vmax = max(np.max(grid) for grid in Sw_grid)
+    if cmap is None:
+        mapa = "YlGnBu"
+    else:
+        mapa = cmap
+
+    idxs = []
+    times_found = []
+    for selected_time in t_selected:
+        t_aprox = min(range(len(time_list)), key=lambda i: abs(time_list[i] - selected_time))
+        times_found.append(time_list[t_aprox])
+        #for idx, time in enumerate(time_list):
+        #    if time == selected_time:
+        #        idxs.append(idx)
+        #        times_found.append(time)
+
+    n_plots = len(times_found)
+
+    if n_plots == 0:
+        raise Exception("Nenhum dos tempos selecionados foi encontrado.")
+
+    n_cols = 2 if n_plots == 4 else min(3, n_plots)
+    n_rows = (n_plots - 1) // n_cols + 1
+
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5 * n_cols, 4 * n_rows), sharex=True, sharey=True)
+    if n_plots == 1:
+        axes = np.array([[axes]])
+    elif n_rows == 1:
+        axes = axes.reshape(1, -1)
+    elif n_cols == 1:
+        axes = axes.reshape(-1, 1)
+    idx_plot = 0
+    for sw, time in zip(Sw_grid, time_list):
+        if time in times_found:
+                i = idx_plot // n_cols
+                j = idx_plot % n_cols
+                ax = axes[i, j]
+                cor = ax.imshow(sw, cmap=mapa, aspect='auto', origin='upper',
+                                extent=[0, L_list[0][-1], 0, L_list[1][-1]], vmin=vmin, vmax=vmax)
+                ax.set_title(f'Tempo - t = {time}{t_unidade}', fontsize=12)
+                ax.set_xlabel(f'Posição X ({m_unidade})', fontsize=12)
+                ax.set_ylabel(f'Posição Y ({m_unidade})', fontsize=12)
+                idx_plot += 1
+    fig.subplots_adjust(right=0.85, top=0.915, bottom=0.08)
+    cbar_ax = fig.add_axes([0.88, 0.15, 0.02, 0.7])
+    fig.colorbar(cor, cax=cbar_ax, label=f"Saturação")
+    fig.suptitle('Evolução temporal do campo de Saturação da água',size=16)
+    plt.show()
+
 def well_plots_2D(time_list, wells, units = 'SI'):
     """
     Plota as curvas de pressões e de vazões de poços injetores e produtores, respectivamente.
     """
+    #todo gráfico de saturação ao longo do comprimento nos casos unidimensionais (comparando a solução analítica e numérica em diferentes níveis de tempo), vazão ao longo do tempo no poço e produção acumulada também no poço.
     if units == "SI":
         t_unidade = 's'
         p_unidade = 'Pa'
@@ -422,8 +499,22 @@ def well_plots_2D(time_list, wells, units = 'SI'):
     fig_acu_inj, ax_acu_inj = plt.subplots(figsize=(9, 6), dpi=120)
     for well in wells:
         if well['tipo'] =='produtor':
-            ax_prod.plot(time_list,well['q_list'], label=f'Poço com índice {well["indice"]}')
-            ax_acu_prod.plot(time_list,well['prod_acul'], label=f'Poço com índice {well["indice"]}')
+            ax_prod.plot(time_list,well['q_list'], label=f'Vazão total - Poço {well["indice"]}')
+            try:
+                if len(well['q_list_o']) != 0:
+                    ax_prod.plot(time_list, well['q_list_o'], label=f'Vazão de óleo - Poço {well["indice"]}')
+                if len(well['q_list_w']) != 0:
+                    ax_prod.plot(time_list, well['q_list_w'], label=f'Vazão de água - Poço {well["indice"]}')
+            except:
+                continue
+            ax_acu_prod.plot(time_list,well['prod_acul'], label=f'Produção total - Poço {well["indice"]}')
+            try:
+                if len(well['prod_acul_o']) != 0:
+                    ax_acu_prod.plot(time_list, well['prod_acul_o'], label=f'Produção de óleo - Poço {well["indice"]}')
+                if len(well['prod_acul_w']) != 0:
+                    ax_acu_prod.plot(time_list, well['prod_acul_w'], label=f'Produção de água - Poço {well["indice"]}')
+            except:
+                continue
         elif well['tipo'] =='injetor':
             ax_inj.plot(time_list,well['p_list'], label=f'Poço com índice {well["indice"]}')
             ax_acu_inj.plot(time_list, well['inj_acul'], label=f'Poço com índice {well["indice"]}')
@@ -481,10 +572,12 @@ def velocity_field(time_list, t_selected, L_list, Vx, Vy, units = 'SI', cmap=Non
     idxs = []
     times_found = []
     for selected_time in t_selected:
-        for idx, time in enumerate(time_list):
-            if time == selected_time:
-                idxs.append(idx)
-                times_found.append(time)
+        t_aprox = min(range(len(time_list)), key=lambda i: abs(time_list[i] - selected_time))
+        times_found.append(time_list[t_aprox])
+        #for idx, time in enumerate(time_list):
+        #    if time == selected_time:
+        #        idxs.append(idx)
+        #        times_found.append(time)
     dx = L_list[0][1]-L_list[0][0]
     dy = L_list[1][1] - L_list[1][0]
     comprimento = min(dx, dy)
